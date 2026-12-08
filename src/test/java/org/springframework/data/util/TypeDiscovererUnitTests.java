@@ -34,7 +34,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.annotation.Autowire;
 import org.springframework.core.ResolvableType;
 import org.springframework.data.geo.GeoResults;
+import org.springframework.data.mapping.PropertyPath;
+import org.springframework.data.mapping.PropertyReferenceException;
 import org.springframework.data.repository.Repository;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.util.ReflectionUtils;
 
 /**
@@ -378,6 +381,39 @@ public class TypeDiscovererUnitTests {
 		assertThat(domainType.isAssignableFrom(actualType)).isTrue();
 	}
 
+	@Test // GH-3500
+	void superclassFieldsDoNotHideSubclassFields() {
+
+		TypeDiscoverer<?> discoverer = TypeDiscoverer.ofCached(ResolvableType.forClass(TheOne.class));
+
+		assertThat(discoverer.getProperty("theOne").getType()).isEqualTo(String.class);
+	}
+
+	@Test // GH-3492
+	@SuppressWarnings("unchecked")
+	void doesNotRetainUnknownPropertyNames() {
+
+		TypeInformation<?> information = TypeInformation.of(SuperclassWithProperties.class);
+
+		for (int i = 0; i < 1000; i++) {
+
+			String name = "unknown" + i;
+
+			assertThat(information.getProperty(name)).isNull();
+			assertThatExceptionOfType(PropertyReferenceException.class)
+					.isThrownBy(() -> PropertyPath.from(name, information));
+		}
+
+		assertThat(information.getProperty("theOne").getType()).isEqualTo(CharSequence.class);
+		assertThat(information.getProperty("theOther").getType()).isEqualTo(String.class);
+
+		Map<String, TypeInformation<?>> properties = ((Lazy<Map<String, TypeInformation<?>>>) ReflectionTestUtils
+				.getField(information, "fields")).get();
+
+		assertThat(properties.keySet()).contains("theOne", "theOther") //
+				.isSubsetOf("theOne", "theOther", "class");
+	}
+
 	class Person {
 
 		Addresses addresses;
@@ -484,6 +520,15 @@ public class TypeDiscovererUnitTests {
 
 	static abstract class SomeType<Self extends SomeType<Self>> {
 
+	}
+
+	static class SuperclassWithProperties {
+		private CharSequence theOne;
+		private String theOther;
+	}
+
+	class TheOne extends SuperclassWithProperties {
+		private String theOne;
 	}
 
 	@SuppressWarnings("rawtypes")
