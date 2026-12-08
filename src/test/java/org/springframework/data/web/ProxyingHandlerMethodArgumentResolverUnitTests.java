@@ -21,8 +21,11 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.core.MethodParameter;
+import org.springframework.core.SpringProperties;
 import org.springframework.core.convert.support.DefaultConversionService;
 import org.springframework.data.web.ProjectingJackson2HttpMessageConverterUnitTests.SampleInterface;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.ServletWebRequest;
 
 /**
  * Unit tests for {@link ProxyingHandlerMethodArgumentResolver}.
@@ -72,8 +75,57 @@ public class ProxyingHandlerMethodArgumentResolverUnitTests {
 		assertThat(resolver.supportsParameter(parameter)).isFalse();
 	}
 
+	@Test // GH-3495
+	void limitsCollectionSizeWhenBindingRequestParameters() throws Exception {
+
+		var request = new MockHttpServletRequest();
+		request.addParameter("names[1000000]", "Dave");
+
+		var result = createAttribute(resolver, request);
+
+		assertThat(result.getNames()).isEmpty();
+	}
+
+	@Test // GH-3495
+	void considersCollectionSizeLimitConfiguredViaSpringProperties() throws Exception {
+
+		SpringProperties.setProperty(ProxyingHandlerMethodArgumentResolver.COLLECTION_SIZE_LIMIT_PARAM, "2048");
+
+		try {
+
+			var resolver = new ProxyingHandlerMethodArgumentResolver(() -> new DefaultConversionService(), true);
+
+			var request = new MockHttpServletRequest();
+			request.addParameter("names[1999]", "Dave");
+
+			assertThat(createAttribute(resolver, request).getNames()).hasSize(2000);
+
+			request = new MockHttpServletRequest();
+			request.addParameter("names[2048]", "Dave");
+
+			assertThat(createAttribute(resolver, request).getNames()).isEmpty();
+		} finally {
+			SpringProperties.setProperty(ProxyingHandlerMethodArgumentResolver.COLLECTION_SIZE_LIMIT_PARAM, null);
+		}
+	}
+
+	private static WithCollection createAttribute(ProxyingHandlerMethodArgumentResolver resolver,
+			MockHttpServletRequest request) throws Exception {
+
+		var method = Controller.class.getMethod("with", WithCollection.class);
+		var parameter = new MethodParameter(method, 0);
+
+		return (WithCollection) resolver.createAttribute("payload", parameter, null, new ServletWebRequest(request));
+	}
+
 	@ProjectedPayload
 	interface AnnotatedInterface {}
+
+	@ProjectedPayload
+	interface WithCollection {
+
+		List<String> getNames();
+	}
 
 	interface UnannotatedInterface {}
 
@@ -84,6 +136,8 @@ public class ProxyingHandlerMethodArgumentResolverUnitTests {
 		void with(UnannotatedInterface param);
 
 		void with(SampleInterface param);
+
+		void with(WithCollection param);
 
 		void with(List<Object> param);
 	}
